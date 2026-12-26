@@ -22,13 +22,13 @@ os.makedirs('output', exist_ok=True)
 RANDOM_STATE = 42
 np.random.seed(RANDOM_STATE)
 
-# load the data and check its size, class balance, and duplicates
+# load the data and check its size, class balance and duplicates
 df = pd.read_csv('heart.csv')
 print("Shape:", df.shape)
 print("Target distribution:\n", df['HeartDisease'].value_counts(normalize=True))
 print("Duplicates:", df.duplicated().sum())
 
-# A cholesterol or blood pressure of 0 is impossible, so treat it as missing
+# a cholesterol or blood pressure of 0 is impossible, so treat it as missing
 for col in ['Cholesterol', 'RestingBP']:
     n_zero = (df[col] == 0).sum()
     print(f"{col}: {n_zero} zero values marked as missing")
@@ -226,4 +226,50 @@ plt.xlabel('False Positive Rate'); plt.ylabel('True Positive Rate')
 plt.title('ROC Curves')
 plt.legend()
 plt.savefig('output/roc_curves.png')
+plt.close()
+
+# ---- extra checks (they do not change the main models) ----
+from sklearn.model_selection import RepeatedStratifiedKFold
+
+def make_model(numeric_step, clf):
+    pre = ColumnTransformer([('num', numeric_step, num_cols),
+                             ('cat', categorical_pipe, cat_cols)])
+    return Pipeline([('pre', pre), ('clf', clf)])
+
+# check 1: KNN with k = 9 but no scaling, to see how much scaling matters
+knn_raw = make_model(SimpleImputer(strategy='median'), KNeighborsClassifier(n_neighbors=9))
+raw_cv = cross_val_score(knn_raw, X_train, y_train, cv=cv, scoring='accuracy')
+print(f"\nKNN without scaling, CV: {raw_cv.mean():.4f}")
+
+# check 2: are the missing cholesterol values random, or linked to the disease?
+missing = df['Cholesterol'].isna()
+print(f"Disease rate, cholesterol missing: {y[missing].mean():.4f}")
+print(f"Disease rate, cholesterol present: {y[~missing].mean():.4f}")
+for name, clf in [('DT', DecisionTreeClassifier(criterion='entropy', max_depth=4,
+                                                random_state=RANDOM_STATE)),
+                  ('KNN', KNeighborsClassifier(n_neighbors=9))]:
+    # add_indicator adds a 0/1 column that marks the missing values
+    step = Pipeline([('imputer', SimpleImputer(strategy='median', add_indicator=True)),
+                     ('scaler', StandardScaler())])
+    s = cross_val_score(make_model(step, clf), X_train, y_train, cv=cv, scoring='accuracy')
+    print(f"{name} with missing-value indicator, CV: {s.mean():.4f}")
+
+# check 3: repeat the 5-fold CV 10 times, because one split can be lucky
+rep = RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=RANDOM_STATE)
+dt_rep = cross_val_score(dt_best, X_train, y_train, cv=rep, scoring='accuracy')
+knn_rep = cross_val_score(knn_best, X_train, y_train, cv=rep, scoring='accuracy')
+print(f"Repeated CV: DT {dt_rep.mean():.4f}, KNN {knn_rep.mean():.4f}")
+print(f"KNN better in {(knn_rep > dt_rep).sum()} of 50, equal in {(knn_rep == dt_rep).sum()}")
+
+# check 4: train the same tree without scaling, so the plot shows real units
+dt_units = make_model(SimpleImputer(strategy='median'),
+                      DecisionTreeClassifier(criterion='entropy', max_depth=4,
+                                             random_state=RANDOM_STATE))
+dt_units.fit(X_train, y_train)
+print("Same test predictions as the scaled tree:",
+      (dt_units.predict(X_test) == dt_pred).all())
+plt.figure(figsize=(30, 12))
+plot_tree(dt_units.named_steps['clf'], feature_names=feature_names, class_names=['No', 'Yes'],
+          filled=True, rounded=True, fontsize=10)
+plt.savefig('output/decision_tree_real_units.png', dpi=110, bbox_inches='tight')
 plt.close()
