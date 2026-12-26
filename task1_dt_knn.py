@@ -1,8 +1,3 @@
-# ============================================================
-# Task 1: Decision Tree vs KNN on Heart Failure Prediction
-# Dataset: Kaggle Heart Failure Prediction (918 records, 11 features)
-# Leakage-free: all preprocessing fitted on training data only
-# ============================================================
 import os
 import pandas as pd
 import numpy as np
@@ -26,31 +21,31 @@ os.makedirs('output', exist_ok=True)
 RANDOM_STATE = 42
 np.random.seed(RANDOM_STATE)
 
-# ---------- 1. Load data ----------
+
 df = pd.read_csv('heart.csv')
 print("Shape:", df.shape)
 print("Target distribution:\n", df['HeartDisease'].value_counts(normalize=True))
 print("Duplicates:", df.duplicated().sum())
 
-# ---------- 2. Mark hidden missing values (impute later, inside pipeline) ----------
+
 for col in ['Cholesterol', 'RestingBP']:
     n_zero = (df[col] == 0).sum()
     print(f"{col}: {n_zero} zero values marked as missing")
     df[col] = df[col].replace(0, np.nan)
 
-# ---------- 3. Features / target ----------
+
 X = df.drop('HeartDisease', axis=1)
 y = df['HeartDisease']
 cat_cols = ['Sex', 'ChestPainType', 'RestingECG', 'ExerciseAngina', 'ST_Slope']
 num_cols = ['Age', 'RestingBP', 'Cholesterol', 'FastingBS', 'MaxHR', 'Oldpeak']
 
-# ---------- 4. Split FIRST ----------
+
 X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE)
 
-# ---------- 5. Outlier inspection (descriptive, training set only) ----------
+
 for col in num_cols:
-    if col == 'FastingBS':   # binary 0/1, so the IQR rule does not apply
+    if col == 'FastingBS':  
         continue
     plt.figure()
     sns.boxplot(x=X_train[col].dropna())
@@ -66,7 +61,7 @@ for col in num_cols:
     print(f"{col}: Q1={q1:.2f}, Q3={q3:.2f}, IQR={iqr:.2f}, "
           f"bounds=({lo:.2f}, {hi:.2f}), outliers in train={n_out}")
 
-# ---------- 6. Preprocessing pipeline ----------
+
 numeric_pipe = Pipeline([
     ('imputer', SimpleImputer(strategy='median')),
     ('scaler', StandardScaler())
@@ -79,7 +74,7 @@ preprocessor = ColumnTransformer([
     ('cat', categorical_pipe, cat_cols)
 ])
 
-# ---------- 7. Models with GridSearchCV ----------
+
 dt = Pipeline([
     ('pre', preprocessor),
     ('clf', DecisionTreeClassifier(criterion='entropy', random_state=RANDOM_STATE))
@@ -103,7 +98,7 @@ knn_search.fit(X_train, y_train)
 print("DT best params:", dt_search.best_params_)
 print("KNN best params:", knn_search.best_params_)
 
-# ---------- 8. Cross-validation scores ----------
+
 dt_cv = cross_val_score(dt_search.best_estimator_, X_train, y_train,
                         cv=cv, scoring='accuracy')
 knn_cv = cross_val_score(knn_search.best_estimator_, X_train, y_train,
@@ -114,7 +109,7 @@ print(f"KNN CV: {knn_cv.mean():.4f} +/- {knn_cv.std():.4f}")
 t_stat, p_val = stats.ttest_rel(dt_cv, knn_cv)
 print(f"Paired t-test: t={t_stat:.4f}, p={p_val:.4f}")
 
-# ---------- 9. Test-set evaluation ----------
+
 dt_best = dt_search.best_estimator_
 knn_best = knn_search.best_estimator_
 dt_best.fit(X_train, y_train)
@@ -133,7 +128,7 @@ for name, model in [('Decision Tree', dt_best), ('KNN', knn_best)]:
     plt.savefig(f'output/confusion_matrix_{name.replace(" ", "_").lower()}.png')
     plt.close()
 
-# ---------- 10. McNemar's test ----------
+
 dt_pred = dt_best.predict(X_test)
 knn_pred = knn_best.predict(X_test)
 table = np.zeros((2, 2), dtype=int)
@@ -144,7 +139,7 @@ table[1, 1] = np.sum((dt_pred != y_test) & (knn_pred != y_test))
 result = mcnemar(table, exact=False, correction=True)
 print(f"McNemar: statistic={result.statistic:.4f}, p={result.pvalue:.4f}")
 
-# ---------- 11. Accuracy vs k (cross-validation on training set only) ----------
+
 ks, accs = [], []
 for k in range(1, 21):
     m = Pipeline([('pre', preprocessor),
@@ -158,7 +153,7 @@ plt.title('KNN accuracy vs k (5-fold CV on training set)')
 plt.savefig('output/knn_accuracy_vs_k.png')
 plt.close()
 
-# ---------- 12. Tree plot, root node, rules ----------
+
 dt_clf = dt_best.named_steps['clf']
 feature_names = (num_cols +
                  list(dt_best.named_steps['pre']
@@ -176,7 +171,7 @@ print("Root impurity (entropy):", dt_clf.tree_.impurity[0])
 print("Tree depth:", dt_clf.get_depth(), "Leaves:", dt_clf.get_n_leaves())
 print(export_text(dt_clf, feature_names=feature_names))
 
-# ---------- 13. Root-node information gain ----------
+
 def entropy(p):
     p = p[p > 0]
     return -np.sum(p * np.log2(p))
@@ -200,7 +195,6 @@ print(f"Root threshold: {root_thr:.4f}")
 print(f"Entropy before split: {entropy(y_train.value_counts(normalize=True).values):.4f}")
 print(f"Information gain at root: {ig:.4f}")
 
-# ---------- 14. Unpruned tree baseline ----------
 dt_unpruned = Pipeline([
     ('pre', preprocessor),
     ('clf', DecisionTreeClassifier(criterion='entropy', random_state=RANDOM_STATE))
@@ -213,7 +207,6 @@ print(f"Unpruned DT CV: {un_cv.mean():.4f} +/- {un_cv.std():.4f}")
 print(f"Unpruned DT test accuracy: {accuracy_score(y_test, un_pred):.4f}")
 print(f"Unpruned DT depth: {un_clf.get_depth()}, leaves: {un_clf.get_n_leaves()}")
 
-# ---------- 15. ROC curves ----------
 plt.figure()
 for name, model in [('Decision Tree', dt_best), ('KNN', knn_best)]:
     proba = model.predict_proba(X_test)[:, 1]
