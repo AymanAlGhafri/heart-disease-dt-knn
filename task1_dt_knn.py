@@ -4,8 +4,6 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-from scipy import stats
-from statsmodels.stats.contingency_tables import mcnemar
 
 from sklearn.model_selection import (train_test_split, StratifiedKFold,
                                      GridSearchCV, cross_val_score)
@@ -15,8 +13,8 @@ from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.impute import SimpleImputer
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
-from sklearn.metrics import (classification_report, roc_auc_score,
-                             confusion_matrix, accuracy_score, roc_curve)
+from sklearn.metrics import (classification_report,
+                             confusion_matrix, accuracy_score)
 
 os.makedirs('output', exist_ok=True)
 RANDOM_STATE = 42
@@ -111,11 +109,7 @@ knn_cv = cross_val_score(knn_search.best_estimator_, X_train, y_train,
 print(f"DT CV: {dt_cv.mean():.4f} +/- {dt_cv.std():.4f}")
 print(f"KNN CV: {knn_cv.mean():.4f} +/- {knn_cv.std():.4f}")
 
-# paired t-test: is the difference between the fold accuracies significant?
-t_stat, p_val = stats.ttest_rel(dt_cv, knn_cv)
-print(f"Paired t-test: t={t_stat:.4f}, p={p_val:.4f}")
-
-# final check on the test set: accuracy, precision, recall, F1, AUC
+# final check on the test set: accuracy, precision, recall, F1
 dt_best = dt_search.best_estimator_
 knn_best = knn_search.best_estimator_
 dt_best.fit(X_train, y_train)
@@ -125,7 +119,6 @@ for name, model in [('Decision Tree', dt_best), ('KNN', knn_best)]:
     y_pred = model.predict(X_test)
     print(f"\n{name} test accuracy: {accuracy_score(y_test, y_pred):.4f}")
     print(classification_report(y_test, y_pred))
-    print("AUC:", roc_auc_score(y_test, model.predict_proba(X_test)[:, 1]))
     cm = confusion_matrix(y_test, y_pred)
     plt.figure()
     sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
@@ -133,17 +126,6 @@ for name, model in [('Decision Tree', dt_best), ('KNN', knn_best)]:
     plt.xlabel('Predicted'); plt.ylabel('Actual')
     plt.savefig(f'output/confusion_matrix_{name.replace(" ", "_").lower()}.png')
     plt.close()
-
-# McNemar compares the patients where only one of the two models was right
-dt_pred = dt_best.predict(X_test)
-knn_pred = knn_best.predict(X_test)
-table = np.zeros((2, 2), dtype=int)
-table[0, 0] = np.sum((dt_pred == y_test) & (knn_pred == y_test))
-table[0, 1] = np.sum((dt_pred == y_test) & (knn_pred != y_test))
-table[1, 0] = np.sum((dt_pred != y_test) & (knn_pred == y_test))
-table[1, 1] = np.sum((dt_pred != y_test) & (knn_pred != y_test))
-result = mcnemar(table, exact=False, correction=True)
-print(f"McNemar: statistic={result.statistic:.4f}, p={result.pvalue:.4f}")
 
 # try k = 1 to 20 on the training set only, so the test set does not affect the choice of k
 ks, accs = [], []
@@ -214,22 +196,7 @@ print(f"Unpruned DT CV: {un_cv.mean():.4f} +/- {un_cv.std():.4f}")
 print(f"Unpruned DT test accuracy: {accuracy_score(y_test, un_pred):.4f}")
 print(f"Unpruned DT depth: {un_clf.get_depth()}, leaves: {un_clf.get_n_leaves()}")
 
-# ROC curves of both models on the test set
-plt.figure()
-for name, model in [('Decision Tree', dt_best), ('KNN', knn_best)]:
-    proba = model.predict_proba(X_test)[:, 1]
-    fpr, tpr, _ = roc_curve(y_test, proba)
-    auc = roc_auc_score(y_test, proba)
-    plt.plot(fpr, tpr, label=f'{name} (AUC = {auc:.2f})')
-plt.plot([0, 1], [0, 1], 'k--')
-plt.xlabel('False Positive Rate'); plt.ylabel('True Positive Rate')
-plt.title('ROC Curves')
-plt.legend()
-plt.savefig('output/roc_curves.png')
-plt.close()
-
 # ---- extra checks (they do not change the main models) ----
-from sklearn.model_selection import RepeatedStratifiedKFold
 
 def make_model(numeric_step, clf):
     pre = ColumnTransformer([('num', numeric_step, num_cols),
@@ -245,29 +212,14 @@ print(f"\nKNN without scaling, CV: {raw_cv.mean():.4f}")
 missing = df['Cholesterol'].isna()
 print(f"Disease rate, cholesterol missing: {y[missing].mean():.4f}")
 print(f"Disease rate, cholesterol present: {y[~missing].mean():.4f}")
-for name, clf in [('DT', DecisionTreeClassifier(criterion='entropy', max_depth=4,
-                                                random_state=RANDOM_STATE)),
-                  ('KNN', KNeighborsClassifier(n_neighbors=9))]:
-    # add_indicator adds a 0/1 column that marks the missing values
-    step = Pipeline([('imputer', SimpleImputer(strategy='median', add_indicator=True)),
-                     ('scaler', StandardScaler())])
-    s = cross_val_score(make_model(step, clf), X_train, y_train, cv=cv, scoring='accuracy')
-    print(f"{name} with missing-value indicator, CV: {s.mean():.4f}")
 
-# check 3: repeat the 5-fold CV 10 times, because one split can be lucky
-rep = RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=RANDOM_STATE)
-dt_rep = cross_val_score(dt_best, X_train, y_train, cv=rep, scoring='accuracy')
-knn_rep = cross_val_score(knn_best, X_train, y_train, cv=rep, scoring='accuracy')
-print(f"Repeated CV: DT {dt_rep.mean():.4f}, KNN {knn_rep.mean():.4f}")
-print(f"KNN better in {(knn_rep > dt_rep).sum()} of 50, equal in {(knn_rep == dt_rep).sum()}")
-
-# check 4: train the same tree without scaling, so the plot shows real units
+# check 3: train the same tree without scaling, so the plot shows real units
 dt_units = make_model(SimpleImputer(strategy='median'),
                       DecisionTreeClassifier(criterion='entropy', max_depth=4,
                                              random_state=RANDOM_STATE))
 dt_units.fit(X_train, y_train)
 print("Same test predictions as the scaled tree:",
-      (dt_units.predict(X_test) == dt_pred).all())
+      (dt_units.predict(X_test) == dt_best.predict(X_test)).all())
 plt.figure(figsize=(30, 12))
 plot_tree(dt_units.named_steps['clf'], feature_names=feature_names, class_names=['No', 'Yes'],
           filled=True, rounded=True, fontsize=10)
